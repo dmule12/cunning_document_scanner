@@ -1,4 +1,4 @@
-// ICE-SLEEVE CONTAINER WITH BOTTLE HOLD-DOWN LID  (revision 3)
+// ICE-SLEEVE CONTAINER WITH BOTTLE HOLD-DOWN LID  (revision 4)
 // Bottle: LENO 1200 ml / 42 oz single-wall stainless wide-mouth (Temu).
 // ------------------------------------------------------------------
 // PROVISIONAL DRAFT: body and bottle dimensions are estimates, NOT
@@ -17,12 +17,12 @@
 // let you top up water after locking and give the ice room to expand.
 //
 // Parts:  part = "body" | "lid" | "assembly"
-//   body     - cylinder plus 3 external bayonet lugs (unchanged from rev 2)
+//   body     - cylinder plus 3 external bayonet lugs
 //   lid      - chimney lid, output already flipped for printing (plate down)
 //   assembly - body + locked lid + a translucent model of the bottle
 //
 // Regenerate STLs (from this directory):
-//   openscad -D 'part="body"' -o container-body-127x180mm.stl  container-draft.scad
+//   openscad -D 'part="body"' -o container-body-156x180mm.stl  container-draft.scad
 //   openscad -D 'part="lid"'  -o container-lid-chimney.stl     container-draft.scad
 //
 // To lock: lower the lid over the bottle with the index grooves on the
@@ -33,21 +33,20 @@
 part = "assembly"; // ["body", "lid", "assembly"]
 
 // ---- BODY ----------------------------------------------------------
-outside_diameter = 127;  // ESTIMATED; replace with measured base diameter
+outside_diameter = 156;  // maximum size wanted; lid skirt adds 2 x 4.4 mm outside this
 total_height     = 180;  // ESTIMATED; replace with measured base-to-red-line height
 wall_thickness   = 2.4;
 base_thickness   = 3;
 
 // ---- BOTTLE: MEASURE THESE -----------------------------------------
-// Defaults are for the LENO 1200 ml / 42 oz single-wall bottle, Temu listing
-// size chart: W 3.6 in (91 mm), H 8.6 in (218 mm). The chart does not say
-// whether the cap is included; 218 is taken as the height WITHOUT the cap,
-// which is the safe assumption (a shorter bottle only floats up a bit more).
-// Neck, shoulder and cap are guesses from the product photos. Stand the
-// bottle on a table and measure:
+// Defaults are for the LENO 1200 ml / 42 oz single-wall bottle, Temu listing:
+// W 3.6 in (91 mm). Height without cap MEASURED at 250 mm. Neck diameter,
+// shoulder height and neck height are still guesses from the product photos;
+// bottle_body_height below is 250 minus the guessed neck and shoulder.
+// Stand the bottle on a table and measure:
 bottle_body_diameter   = 91.4; // widest diameter of the straight body
 bottle_neck_diameter   = 58;   // outside diameter across the threads
-bottle_body_height     = 173;  // table to where the straight side ends and the shoulder starts curving in
+bottle_body_height     = 205;  // table to where the straight side ends and the shoulder starts curving in (250 - 20 - 25)
 bottle_shoulder_height = 25;   // vertical height of the shoulder taper, from there to the bottom of the neck
 bottle_neck_height     = 20;   // neck/thread height (preview only)
 bottle_cap_diameter    = 64;   // if you want to lock the lid with the cap on, hole_diameter must exceed this
@@ -68,6 +67,7 @@ ring_inner_overlap = 2.6;  // how far the ring reaches in past the body's inner 
 window_count       = 3;
 window_width       = 80;   // chord width of each window, mm
 window_margin      = 8;    // solid band kept above/below the windows
+window_bridge      = 20;   // flat span at the ring end of each window (a printable bridge)
 skirt_height       = 16;
 skirt_thickness    = 4;
 fit_clearance      = 0.4;
@@ -111,7 +111,7 @@ plate_z0  = chimney ? z_contact + lift_margin : H;           // plate underside
 plate_z1  = plate_z0 + plate_thickness;
 plate_or  = chimney ? tube_or : skirt_or;
 tube_h    = chimney ? plate_z0 - ring_z1 - flare_h : 0;
-windows   = chimney && tube_h >= 2 * window_margin + 20;     // side windows only if the chimney is tall enough
+windows   = chimney && tube_h >= 2 * window_margin + 10;     // side windows only if the chimney is tall enough
 
 assert(outside_diameter > 2 * wall_thickness);
 assert(hR > bn + 1, "hole must clear the neck threads");
@@ -160,13 +160,17 @@ module bottle() {
 
 // ---- LID (modelled seated on the body, unlocked, body coordinates) ----
 module window_cut() {
-    // rectangle with a 45 degree point at its lower end (the end that is on
-    // top when printed plate-down), so it prints without support
+    // Trapezoid: full width at the plate end, narrowing at 45 degrees to a
+    // short flat (window_bridge) at the ring end. Printed plate-down, the
+    // ring end is on top, so the only unsupported span is that short bridge.
+    // The width is reduced automatically so the window stays inside the tube.
     z0 = ring_z1 + flare_h + window_margin;
     z1 = plate_z0 - window_margin;
+    w  = min(window_width, window_bridge + 2 * (z1 - z0));
+    zt = z0 + (w - window_bridge) / 2;          // where full width is reached
     hull() {
-        translate([0, -window_width / 2, z0]) cube([ring_ir + 50, window_width, z1 - z0]);
-        translate([0, -0.5, z0 - window_width / 2]) cube([ring_ir + 50, 1, 1]);
+        translate([0, -window_bridge / 2, z0]) cube([ring_ir + 50, window_bridge, 0.01]);
+        translate([0, -w / 2, zt]) cube([ring_ir + 50, w, max(0.01, z1 - zt)]);
     }
 }
 
