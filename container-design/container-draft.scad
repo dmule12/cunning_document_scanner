@@ -67,14 +67,14 @@ ring_inner_overlap = 2.6;  // how far the ring reaches in past the body's inner 
 window_count       = 3;
 window_width       = 80;   // chord width of each window, mm
 window_margin      = 8;    // solid band kept above/below the windows
-window_bridge      = 20;   // flat span at the ring end of each window (a printable bridge)
+window_bridge      = 6;    // flat span at the ring end of each window (a short printable bridge)
 skirt_height       = 16;
 skirt_thickness    = 4;
 fit_clearance      = 0.4;
 
 // ---- BAYONET LUGS --------------------------------------------------
 lug_count         = 3;
-lug_height        = 3;
+lug_height        = 4;     // the lower lug_protrusion of this is the 45 degree ramp
 lug_protrusion    = 1.6;
 lug_arc_width     = 8;
 lug_top_below_rim = 7;
@@ -124,15 +124,27 @@ assert(lock_rotation + chan_deg < 360 / lug_count - 5, "grooves would run into e
 
 echo(str(chimney ? "Chimney lid: " : "Flat lid: ", "plate underside ", plate_z0 - H, " mm above the rim; shoulder contact at ", z_contact - H, " mm relative to the rim with the bottle on the base; bottle floats up ", plate_z0 - z_contact, " mm before it stops."));
 
+// height of the groove floor ramp at radius r
+function groove_floor(r) = lug_z0 + (r - Ro) - fit_clearance * sqrt(2);
+
 // ---- BODY ----------------------------------------------------------
 module lug() {
     rotate([0, 0, -lug_deg / 2])
         rotate_extrude(angle = lug_deg)
-            translate([Ro - 0.4, lug_z0]) square([0.4 + lug_protrusion, lug_height]);
+            // underside is a 45 degree ramp, so it prints without support and
+            // mates with the matching ramp on the floor of the lid's groove
+            polygon([[Ro - 0.4, lug_z0 - 0.4],
+                     [Ro + lug_protrusion, lug_z0 + lug_protrusion],
+                     [Ro + lug_protrusion, lug_z1],
+                     [Ro - 0.4, lug_z1]]);
 }
 
 module index_rib() {
-    translate([Ro - 0.4, -0.75, H - skirt_height - 12]) cube([0.4 + 0.8, 1.5, 10]);
+    // raised line with a 45 degree lower end (prints without support)
+    hull() {
+        translate([Ro - 0.4, -0.75, H - skirt_height - 11]) cube([0.4 + 0.8, 1.5, 9]);
+        translate([Ro - 0.4, -0.75, H - skirt_height - 12.2]) cube([0.01, 1.5, 0.01]);
+    }
 }
 
 module body() {
@@ -228,9 +240,13 @@ module lid_seated() {
                     translate([skirt_ir - 1, H - skirt_height - 1])
                         square([groove_or - (skirt_ir - 1),
                                 (lug_z1 + fit_clearance) - (H - skirt_height - 1)]);
+                // locking groove; its floor is a 45 degree ramp parallel to the
+                // lug underside, fit_clearance away from it
                 rotate_extrude(angle = chan_deg + lock_rotation)
-                    translate([skirt_ir - 1, lug_z0 - fit_clearance])
-                        square([groove_or - (skirt_ir - 1), lug_height + 2 * fit_clearance]);
+                    polygon([[skirt_ir - 1, groove_floor(skirt_ir - 1)],
+                             [groove_or,    groove_floor(groove_or)],
+                             [groove_or,    lug_z1 + fit_clearance],
+                             [skirt_ir - 1, lug_z1 + fit_clearance]]);
                 if (index_marks)
                     rotate([0, 0, chan_deg / 2])
                         translate([skirt_or - 0.8, -0.75, H - skirt_height - 1])

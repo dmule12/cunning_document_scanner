@@ -79,13 +79,35 @@ also keeps it down. Water inside works too, but it freezes with the rest.
 
 PRINTING
 --------
-container-body-156x180mm.stl  base on the bed, opening up. The lugs
-                              overhang 1.6 mm; no supports needed.
+container-body-156x180mm.stl  base on the bed, opening up. No supports;
+                              the lug undersides are 45 degree ramps.
 container-lid-chimney.stl     already flipped: flat plate on the bed,
-                              skirt at the top. No supports needed; the
-                              overhangs are 45 degree flares and window
-                              edges, a 20 mm bridge over each window,
-                              and 2 mm bridges in the bayonet grooves.
+                              skirt at the top. No supports; every
+                              overhang is a 45 degree face except a 6 mm
+                              bridge at the top of each window.
+ice-sleeve-container-both-parts.3mf
+                              both parts in one file, in millimetres,
+                              already oriented. Same geometry as the STLs.
+
+Test slice (PrusaSlicer 2.7.2, 0.4 mm nozzle, 0.2 mm layers, 3 walls,
+15 % infill, no supports): both parts slice with no stability or overhang
+warnings. Filament at PETG density: body 307 g, lid 135 g.
+
+PRINTING ON A BAMBU LAB P1S
+---------------------------
+These are model files, not pre-sliced files. Bambu Studio has to slice
+them, because the sliced file bakes in your filament and build plate.
+
+1. In Bambu Studio choose printer "Bambu Lab P1S 0.4 nozzle", your plate
+   type, and your filament (PETG or PCTG).
+2. File > Import > 3MF/STL and pick ice-sleeve-container-both-parts.3mf.
+   If asked, load it as geometry. Do not let it re-orient the parts.
+3. Press A (Arrange all). The two parts do not fit one plate, so the lid
+   goes onto a second plate.
+4. Process: 0.20 mm Standard. Set Wall loops to 3. Leave supports OFF.
+   For a stronger body, lower outer and inner wall speed to 60-100 mm/s.
+5. Slice all, then print plate 1 and plate 2 as two jobs.
+The two STL files work the same way if you prefer one part per project.
 
 Clearances are 0.4 mm radial (skirt to body, lug to slot). If the lid is
 too tight raise fit_clearance to 0.5; if sloppy, lower it to 0.3. PETG is
@@ -105,12 +127,13 @@ FILES
 container-draft.scad            editable parametric OpenSCAD source
 container-body-156x180mm.stl    body with lugs
 container-lid-chimney.stl       lid, print orientation
+ice-sleeve-container-both-parts.3mf  both parts in one file for the slicer
 preview-*.png                   renders: assembly with bottle, cutaway, lid
 
 Both STLs were checked as single closed watertight meshes with consistent
 outward normals. CSG checks of the locked assembly: no interference
 between lid, body and bottle; the lid lifts off freely when unlocked;
-the lugs bear on the slot floors after 0.4 mm of lift; the bottle's
+the lug ramps bear on the slot floors after 0.6 mm of lift; the bottle's
 shoulder meets the plate hole after 12 mm of lift. Digital checks only;
 no physical print or freeze was tested.
 
