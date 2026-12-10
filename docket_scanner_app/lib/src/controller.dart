@@ -23,6 +23,13 @@ final class DocketQueued extends ScanOutcome {
   final int dropped;
 }
 
+/// The scan makes a PDF of [bytes], too big to send ([maxPdfBytes] at most). Nothing was saved.
+final class DocketTooBig extends ScanOutcome {
+  const DocketTooBig(this.pages, this.bytes);
+  final int pages;
+  final int bytes;
+}
+
 /// The scanner was closed without scanning anything (or a scan was already under way).
 final class ScanCancelled extends ScanOutcome {
   const ScanCancelled();
@@ -45,6 +52,10 @@ final class ScanFailed extends ScanOutcome {
   final String message;
 }
 
+/// Receiver answers that the same upload would get again however often it is tried: a wrong token
+/// (401, 403), a wrong address (404) or an upload the receiver cannot take (400, 411, 413, 415).
+const refusedAnswers = <int>{400, 401, 403, 404, 411, 413, 415};
+
 /// How a docket on the list is doing.
 enum DocketStatus {
   /// On its way.
@@ -56,7 +67,9 @@ enum DocketStatus {
   /// The receiver has it.
   sent,
 
-  /// The receiver refused this phone's upload token: the app needs rebuilding with current settings.
+  /// The receiver turned the upload away (wrong token or address, or an upload it cannot take), so trying
+  /// again would not help: the app needs rebuilding with current settings. Tried again when the app next
+  /// starts, in case the receiver has changed.
   refused,
 }
 
@@ -179,6 +192,7 @@ class DocketController extends ChangeNotifier {
       final scannedAt = _clock();
       final docket = Docket(id: newDocketId(_random), scannedAt: isoWithOffset(scannedAt), pages: pages.length);
       final pdf = await _makePdf(pages, docketTitle(scannedAt));
+      if (pdf.length > maxPdfBytes) return DocketTooBig(pages.length, pdf.length);
       await outbox.add(docket, pdf);
       _dockets = <Docket>[docket, ..._dockets];
       await _handOver(docket);
@@ -222,8 +236,9 @@ class DocketController extends ChangeNotifier {
       case UploadState.waiting:
         _status[update.id] = DocketStatus.waiting;
       case UploadState.failed:
-        final code = update.httpStatus;
-        _status[update.id] = code == 401 || code == 403 ? DocketStatus.refused : DocketStatus.waiting;
+        // An upload made with an older copy's settings is handed over again with this copy's.
+        final turnedAway = update.currentSettings && refusedAnswers.contains(update.httpStatus);
+        _status[update.id] = turnedAway ? DocketStatus.refused : DocketStatus.waiting;
     }
     notifyListeners();
   }

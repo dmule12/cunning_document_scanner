@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
 
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:docket_scanner/main.dart';
 import 'package:docket_scanner/src/controller.dart';
+import 'package:docket_scanner/src/docket.dart';
+import 'package:docket_scanner/src/pdf_maker.dart';
 import 'package:docket_scanner/src/config.dart';
 import 'package:docket_scanner/src/uploader.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +41,7 @@ Future<(Rig, DateTime Function(), void Function(Duration))> startApp(
   WidgetTester tester, {
   UploadConfig? config,
   bool small = false,
+  PdfMaker? makePdf,
   void Function(Rig rig)? prepare,
 }) async {
   tester.view.physicalSize = small ? const Size(750, 1334) : const Size(1179, 2556);
@@ -45,7 +50,7 @@ Future<(Rig, DateTime Function(), void Function(Duration))> startApp(
   var now = DateTime(2026, 12, 10, 15, 30, 12);
   DateTime clock() => now;
   void advance(Duration by) => now = now.add(by);
-  final rig = (await tester.runAsync(() => Rig.create(config: config, clock: clock)))!;
+  final rig = (await tester.runAsync(() => Rig.create(config: config, clock: clock, makePdf: makePdf)))!;
   _current = rig.controller;
   addTearDown(() => tester.runAsync(rig.dispose));
   prepare?.call(rig);
@@ -128,6 +133,21 @@ void main() {
   testWidgets('a refused camera explains where to turn it on', (tester) async {
     await startApp(tester, prepare: (rig) => rig.scanner.replies.add(CunningDocumentScannerException.permissionDenied()));
     expect(find.text('Camera is off for this app'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('a docket too big to send says to scan it in two parts, and nothing is sent', (tester) async {
+    final (rig, _, _) = await startApp(
+      tester,
+      makePdf: (pages, title) async => Uint8List(maxPdfBytes + 5 * 1024 * 1024),
+      prepare: (rig) => rig.scanner.willScan(30),
+    );
+    expect(find.text('Docket too big to send'), findsOneWidget);
+    expect(find.textContaining('These 30 pages come to 33.0 MB, more than the 28.0 MB'), findsOneWidget);
+    expect(find.textContaining('scan the docket again in two parts'), findsOneWidget);
+    expect(rig.uploader.sent, isEmpty);
     await tester.tap(find.text('OK'));
     await settle(tester);
     expect(find.byType(AlertDialog), findsNothing);

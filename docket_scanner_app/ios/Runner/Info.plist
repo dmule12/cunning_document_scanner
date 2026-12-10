@@ -68,6 +68,10 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Docket Scanner uses the camera to scan delivery dockets.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Docket Scanner does not use your photos. Apple asks for this note because the upload component it is built with can work with photos.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Docket Scanner does not save anything to your photos. Apple asks for this note because the upload component it is built with can work with photos.</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>en</string>

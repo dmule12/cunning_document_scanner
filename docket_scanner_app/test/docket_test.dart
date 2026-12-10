@@ -25,6 +25,12 @@ void main() {
     });
   });
 
+  test('sizes are shown in megabytes to one decimal place', () {
+    expect(megabytes(maxPdfBytes), '28.0');
+    expect(megabytes(33 * 1024 * 1024 + 60000), '33.1');
+    expect(megabytes(0), '0.0');
+  });
+
   test('scan times are sent with their offset', () {
     final when = DateTime(2026, 12, 10, 15, 30, 12);
     final text = isoWithOffset(when);

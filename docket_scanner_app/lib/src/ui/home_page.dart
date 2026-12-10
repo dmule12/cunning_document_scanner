@@ -75,8 +75,15 @@ class _HomePageState extends State<HomePage> {
       case CameraNotAllowed():
         await _explain(
           'Camera is off for this app',
-          'To scan dockets, turn on the camera for Docket Scanner: open the Settings app, scroll down to '
-              'Docket Scanner and turn on Camera. Then come back and tap Scan a docket.',
+          'To scan dockets, turn on the camera for Docket Scanner: open the Settings app, tap Apps, then '
+              'Docket Scanner, and turn on Camera. (On older iPhones, Docket Scanner is near the bottom of '
+              'Settings itself.) Then come back and tap Scan a docket.',
+        );
+      case DocketTooBig(:final pages, :final bytes):
+        await _explain(
+          'Docket too big to send',
+          'These $pages pages come to ${megabytes(bytes)} MB, more than the ${megabytes(maxPdfBytes)} MB '
+              'that can be sent at once. Nothing was saved. Please scan the docket again in two parts.',
         );
       case NotSetUp(:final message):
         await _explain('Cannot send dockets', '$message Ask whoever set up the app for an updated copy.');

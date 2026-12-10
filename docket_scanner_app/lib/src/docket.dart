@@ -3,6 +3,13 @@ import 'dart:math';
 /// The most pages one docket can have.
 const maxPages = 30;
 
+/// The biggest docket PDF the phone will send. The receiver takes up to 30 MiB (Cloud Run refuses
+/// anything over 32 MiB), so a bigger docket could never arrive.
+const maxPdfBytes = 28 * 1024 * 1024;
+
+/// [bytes] in megabytes (MiB), to one decimal place: `28.0`.
+String megabytes(int bytes) => (bytes / (1024 * 1024)).toStringAsFixed(1);
+
 final RegExp _docketId = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
 
 /// Whether [value] is an id made by [newDocketId]. Ids are also file names, so nothing else is allowed.

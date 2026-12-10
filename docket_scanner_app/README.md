@@ -21,19 +21,26 @@ hands them to iOS, so they carry on while the app is not running.
 ## Sending
 
 Each scan is saved on the phone first, as one PDF of up to 30 pages (the scanner allows more; pages past 30
-are left out and the app says so). It is then uploaded, with up to 10 automatic retries. When there is no
-signal, iOS waits and sends it when there is. The app also hands any docket that is still not sent back to
-iOS when it opens, when it comes back to the screen, and every 3 minutes while it is open. Once a docket is
-sent, its PDF is deleted from the phone.
+are left out and the app says so) and at most 28 MB. A scan that would make a bigger PDF is not saved: the app
+asks for the docket to be scanned again in two parts. The PDF is then uploaded, with up to 10 automatic
+retries. When there is no signal, iOS waits and sends it when there is. The app also hands any docket that is
+still not sent back to iOS when it opens, when it comes back to the screen, and every 3 minutes while it is
+open. Once a docket is sent, its PDF is deleted from the phone.
 
-If someone force-quits the app (swipes it away in the app switcher), iOS stops its uploads. They carry on
+iOS carries on with uploads, and their retries, while the app is in the background or after iOS has closed
+it. If someone force-quits the app (swipes it away in the app switcher), iOS stops its uploads. They carry on
 the next time the app is opened.
 
 The upload address and its access token are built into the app, so there is nothing to set up on each phone
 and nothing in this public repository. A copy of the app built without them says so and does not open the
-scanner. If the receiver refuses the token (HTTP 401 or 403), the docket shows **Not accepted** and the
-screen asks for an updated copy of the app. The docket stays on the phone and is tried again each time the
-app starts, so it goes once a copy with a working token is installed.
+scanner.
+
+If the receiver turns a docket away with an answer that trying again would not change (a wrong token, 401 or
+403; a wrong address, 404; or an upload it cannot take, 400, 411, 413 or 415), the docket shows **Not
+accepted** once its retries have run out (up to about 25 minutes after it was scanned), and the screen asks
+for an updated copy of the app. The docket stays on the phone and is tried again each time the app starts, so it
+goes once a copy with working settings is installed. Uploads that an older copy of the app started with its
+old settings are sent again with the new copy's settings if the receiver turns them away.
 
 ### What the receiver gets
 
@@ -47,14 +54,15 @@ One HTTPS `POST` per docket to the upload address, the body being the PDF itself
 | `X-Docket-Scanned-At` | When it was scanned, in the phone's local time with its offset: `2026-12-10T15:30:12+08:00` |
 | `X-Docket-Pages` | Number of pages |
 
-An answer from 200 to 206 counts as received. Anything else is retried, except 404. The same docket can
+The body is at most 28 MB (28 × 1024 × 1024 bytes). An answer from 200 to 206 counts as received. Anything
+else is retried, except 404. The same docket can
 arrive more than once (for example, when the answer to the first try was lost), so the receiver should store
 it under `X-Docket-Id` and answer 2xx to a repeat without storing it again. Nothing in the PDF has been
 checked: the receiver and whatever reads the dockets should treat it as untrusted input.
 
 ## Putting it on an iPhone
 
-You need a Mac with Xcode 26 or later (from the App Store) and Flutter 3.50 or later
+You need a Mac with Xcode 26 or later (from the App Store) and Flutter 3.50.2 or later
 ([install guide](https://docs.flutter.dev/get-started/install/macos)). Older Xcode cannot build the app: a
 plugin the uploader uses needs the iOS 26 SDK. CocoaPods is not needed: every plugin the app uses builds with
 Swift Package Manager.
@@ -105,13 +113,17 @@ Then upload `build/ios/ipa/*.ipa` with Apple's Transporter app (or Xcode: Produc
 App), add the staff as testers in App Store Connect, and they install it from the TestFlight app.
 
 The token is inside every copy of the app, so it should be good only for uploading dockets (that is all the
-receiver should let it do). If a phone is lost, give the receiver a new token, rebuild with it and send out
-the new copy; keep the old token working until every phone has updated, then remove it.
+receiver should let it do). If a phone is lost, give the receiver a new token while keeping the old one
+working, rebuild with the new one and send out the new copy; once every phone has it, retire the old token.
+Phones on the old copy keep sending with the old token until then. If the old token has to stop at once,
+retire it straight away: phones still on the old copy then show **Not accepted** and keep their dockets
+until they install the new copy.
 
 ## Each phone
 
-The first scan asks for the camera. If it was refused, the app explains where to turn it back on: Settings
-app > Docket Scanner > Camera.
+The first scan asks for the camera. If it was refused, the app explains where to turn it back on: in the
+Settings app, **Apps > Docket Scanner > Camera** (on iOS 17 and earlier, Docket Scanner is listed near the
+bottom of Settings itself).
 
 ## Development
 

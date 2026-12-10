@@ -28,6 +28,16 @@ void main() {
     });
   });
 
+  test('an upload is known to be made with these settings or older ones', () {
+    final config = UploadConfig(url: ' https://receiver.example/dockets ', token: ' ${'t' * 64} ');
+    final task = uploadTaskFor(docket, config);
+    expect(usesSettings(task, config), isTrue);
+    expect(usesSettings(task, UploadConfig(url: 'https://receiver.example/dockets', token: 'u' * 64)), isFalse);
+    expect(usesSettings(task, UploadConfig(url: 'https://other.example/dockets', token: 't' * 64)), isFalse);
+    // Round trip through the plugin's own storage, as after a restart.
+    expect(usesSettings(Task.createFromJson(task.toJson()), config), isTrue);
+  });
+
   test('every upload status maps to what the app shows', () {
     for (final status in TaskStatus.values) {
       expect(() => stateFor(status), returnsNormally, reason: '$status');

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:docket_scanner/src/controller.dart';
@@ -86,6 +87,27 @@ void main() {
       expect(rig.files(), isEmpty);
     });
 
+    test('a docket too big to send is turned down before anything is saved or sent', () async {
+      final big = await Rig.create(makePdf: (pages, title) async => Uint8List(maxPdfBytes + 1));
+      addTearDown(big.dispose);
+      big.scanner.willScan(3);
+      final outcome = await big.controller.scan();
+      expect(outcome, isA<DocketTooBig>().having((o) => o.pages, 'pages', 3).having((o) => o.bytes, 'bytes', maxPdfBytes + 1));
+      expect(big.controller.dockets, isEmpty);
+      expect(big.files(), isEmpty);
+      expect(big.uploader.sent, isEmpty);
+      await waitUntil(() => big.scanner.cleaned > 0);
+      expect(big.scanner.cleaned, 1);
+    });
+
+    test('a docket right at the size limit is sent', () async {
+      final atLimit = await Rig.create(makePdf: (pages, title) async => Uint8List(maxPdfBytes));
+      addTearDown(atLimit.dispose);
+      atLimit.scanner.willScan(1);
+      expect(await atLimit.controller.scan(), isA<DocketQueued>());
+      expect(atLimit.uploader.sent.single.$2, hasLength(maxPdfBytes));
+    });
+
     test('pages beyond the limit are reported as left out', () async {
       rig.scanner.willScan(2, discarded: 1);
       final outcome = await controller().scan() as DocketQueued;
@@ -132,6 +154,26 @@ void main() {
       await controller().sendWaiting();
       expect(rig.uploader.sent.map((s) => s.$1.id), <String>[docket.id, docket.id]);
       expect(controller().statusOf(docket), DocketStatus.sending);
+    });
+
+    test('answers the receiver would give again are shown as not accepted, and not sent again', () async {
+      for (final code in <int>[400, 404, 411, 413, 415]) {
+        final docket = await scanOne();
+        rig.uploader.report(docket.id, UploadState.failed, httpStatus: code);
+        expect(controller().statusOf(docket), DocketStatus.refused, reason: 'HTTP $code');
+      }
+      final before = rig.uploader.sent.length;
+      await controller().sendWaiting();
+      expect(rig.uploader.sent, hasLength(before));
+    });
+
+    test('a refusal of an upload an older copy of the app made is not held against this copy', () async {
+      final docket = await scanOne();
+      rig.uploader.report(docket.id, UploadState.failed, httpStatus: 401, currentSettings: false);
+      expect(controller().statusOf(docket), DocketStatus.waiting);
+      expect(controller().refused, isFalse);
+      await controller().sendWaiting();
+      expect(rig.uploader.sent.map((s) => s.$1.id), <String>[docket.id, docket.id]);
     });
 
     test('a refused token is shown, and the docket is kept for the next copy of the app', () async {

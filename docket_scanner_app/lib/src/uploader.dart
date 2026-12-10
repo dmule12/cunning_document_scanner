@@ -19,12 +19,15 @@ enum UploadState {
 }
 
 /// A change in one docket's upload. [httpStatus] is the receiver's answer, when there was one.
+/// [currentSettings] is false when the upload was handed over with another address or token (by an
+/// older copy of the app), so a refusal says nothing about the settings this copy sends with.
 class UploadUpdate {
-  const UploadUpdate(this.id, this.state, {this.httpStatus});
+  const UploadUpdate(this.id, this.state, {this.httpStatus, this.currentSettings = true});
 
   final String id;
   final UploadState state;
   final int? httpStatus;
+  final bool currentSettings;
 }
 
 /// Sends docket PDFs to the receiver.
@@ -60,7 +63,12 @@ class BackgroundUploader implements DocketUploader {
       taskStatusCallback: (update) {
         final exception = update.exception;
         final code = exception is TaskHttpException ? exception.httpResponseCode : update.responseStatusCode;
-        onUpdate(UploadUpdate(update.task.taskId, stateFor(update.status), httpStatus: code));
+        onUpdate(UploadUpdate(
+          update.task.taskId,
+          stateFor(update.status),
+          httpStatus: code,
+          currentSettings: usesSettings(update.task, config),
+        ));
       },
     );
     // Callbacks first: start() reports what happened while the app was closed. markDownloadedComplete only
@@ -98,6 +106,10 @@ UploadTask uploadTaskFor(Docket docket, UploadConfig config) => UploadTask(
   retries: 10,
   displayName: 'Delivery docket',
 );
+
+/// Whether [task] was handed over with [config]'s address and token.
+bool usesSettings(Task task, UploadConfig config) =>
+    task.url == config.url.trim() && task.headers['Authorization'] == 'Bearer ${config.token.trim()}';
 
 UploadState stateFor(TaskStatus status) => switch (status) {
   TaskStatus.enqueued || TaskStatus.running => UploadState.sending,

@@ -7,6 +7,7 @@ import 'package:docket_scanner/src/config.dart';
 import 'package:docket_scanner/src/controller.dart';
 import 'package:docket_scanner/src/docket.dart';
 import 'package:docket_scanner/src/outbox.dart';
+import 'package:docket_scanner/src/pdf_maker.dart';
 import 'package:docket_scanner/src/uploader.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -125,9 +126,9 @@ class FakeUploader implements DocketUploader {
   }
 
   /// Reports a change, as the phone would.
-  void report(String id, UploadState state, {int? httpStatus}) {
+  void report(String id, UploadState state, {int? httpStatus, bool currentSettings = true}) {
     states[id] = state;
-    _onUpdate!(UploadUpdate(id, state, httpStatus: httpStatus));
+    _onUpdate!(UploadUpdate(id, state, httpStatus: httpStatus, currentSettings: currentSettings));
   }
 }
 
@@ -135,23 +136,37 @@ class FakeUploader implements DocketUploader {
 class Rig {
   Rig._(this.root, this.scanner, this.uploader, this.controller, this._clock);
 
-  static Future<Rig> create({UploadConfig? config, DateTime Function()? clock, bool load = true}) async {
+  static Future<Rig> create({UploadConfig? config, DateTime Function()? clock, PdfMaker? makePdf, bool load = true}) async {
     final root = await Directory.systemTemp.createTemp('docket_test_');
     final scratch = await Directory(p.join(root.path, 'scanner')).create();
     final scanner = FakeScanner(scratch);
     CunningDocumentScannerPlatform.instance = scanner;
     final uploader = FakeUploader();
     final now = clock ?? () => DateTime(2026, 12, 10, 15, 30, 12);
-    final controller = _controller(root, uploader, config ?? ready, now, 1);
+    final controller = _controller(root, uploader, config ?? ready, now, 1, makePdf: makePdf);
     final rig = Rig._(root, scanner, uploader, controller, now);
     if (load) await controller.load();
     return rig;
   }
 
-  static DocketController _controller(Directory root, FakeUploader uploader, UploadConfig config, DateTime Function() clock, int seed) {
+  static DocketController _controller(
+    Directory root,
+    FakeUploader uploader,
+    UploadConfig config,
+    DateTime Function() clock,
+    int seed, {
+    PdfMaker? makePdf,
+  }) {
     final outbox = Outbox(Directory(p.join(root.path, 'support', 'outbox')));
     uploader.outbox = outbox;
-    return DocketController(outbox: outbox, uploader: uploader, config: config, clock: clock, random: Random(seed));
+    return DocketController(
+      outbox: outbox,
+      uploader: uploader,
+      config: config,
+      makePdf: makePdf,
+      clock: clock,
+      random: Random(seed),
+    );
   }
 
   final Directory root;
