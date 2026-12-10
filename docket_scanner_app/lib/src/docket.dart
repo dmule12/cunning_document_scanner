@@ -93,8 +93,10 @@ String? normalisePoNumber(String typed) {
   return tidy.toUpperCase();
 }
 
-/// [value] on one line: line breaks and runs of spaces become single spaces.
-String oneLine(String value) => value.replaceAll(RegExp(r'\s+'), ' ').trim();
+/// [value] on one line: line breaks, invisible control characters and runs of spaces become
+/// single spaces. (Some programs, Python's `splitlines` among them, also break lines at
+/// U+0085 and U+001C to U+001E, which `\s` does not match.)
+String oneLine(String value) => value.replaceAll(RegExp(r'[\s\u0000-\u001F\u007F-\u009F]+'), ' ').trim();
 
 /// The email subject for a docket.
 String docketSubject(Docket docket) {
@@ -130,7 +132,7 @@ String docketBody(Docket docket, {required DateTime sentAt, String scannedBy = '
   final supplier = oneLine(docket.supplier);
   final who = oneLine(scannedBy);
   final note = docket.note
-      .split(RegExp(r'[\n\r\v\f\u0085\u2028\u2029]'))
+      .split(RegExp(r'[\n\r\v\f\u001C-\u001E\u0085\u2028\u2029]'))
       .map(oneLine)
       .where((line) => line.isNotEmpty)
       .join(' / ');

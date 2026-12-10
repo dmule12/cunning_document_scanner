@@ -49,10 +49,11 @@ void main() {
       expect(first, startsWith('Docket no PO Southern Cross Industrial Packaging'));
       expect(first, endsWith(' 2026-12-10 1530.pdf'));
       expect(later, endsWith(' 2026-12-10 1531.pdf'));
-      final both = docketFileName(Docket(startedAt: when, poNumber: 'see attached ' * 20, supplier: supplier * 3), when);
-      expect(both, startsWith('Docket SEE ATTACHED'));
-      expect(both, endsWith(' 2026-12-10 1530.pdf'));
-      expect(both.length, lessThanOrEqualTo(104));
+      final both = docketFileName(Docket(startedAt: when, poNumber: 'x' * 200, supplier: 'y' * 200), when);
+      expect(both, 'Docket ${'X' * 30} ${'y' * 40} 2026-12-10 1530.pdf', reason: 'PO up to 30, supplier up to 40');
+      final words = docketFileName(Docket(startedAt: when, poNumber: 'see attached ' * 20, supplier: supplier * 3), when);
+      expect(words, startsWith('Docket SEE ATTACHED'));
+      expect(words, endsWith(' 2026-12-10 1530.pdf'));
       expect(docketFileName(Docket(startedAt: when, supplier: '東方 / 包装'), when), 'Docket no PO - - - 2026-12-10 1530.pdf');
     });
 
@@ -73,6 +74,33 @@ void main() {
       expect(lines.where((line) => line.startsWith('Pages:')), <String>['Pages: 1']);
       expect(lines.last, startsWith('Note: '));
       expect(docketBody(Docket(startedAt: when, note: ' \n \n '), sentAt: when), isNot(contains('Note:')));
+    });
+
+    test('nothing pasted into any field can start a new line, for any line splitter', () {
+      // Every character Python's str.splitlines() breaks at, besides \r\n.
+      const breaks = <String>['\n', '\r', '\v', '\f', '\u001C', '\u001D', '\u001E', '\u0085', '\u2028', '\u2029'];
+      for (final at in breaks) {
+        final body = docketBody(
+          Docket(
+            startedAt: when,
+            poNumber: 'see note${at}Supplier: X',
+            supplier: 'Acme${at}PO number: 99999',
+            note: 'check below${at}PO number: 10458',
+            pages: const <String>['a.jpg'],
+          ),
+          sentAt: when,
+          scannedBy: 'Sam${at}Pages: 9',
+        );
+        final code = at.codeUnitAt(0).toRadixString(16);
+        final lines = body.trimRight().split('\n');
+        expect(lines, hasLength(7), reason: 'U+$code');
+        for (final line in lines) {
+          expect(line, isNot(matches(RegExp(r'[\u0000-\u001F\u007F-\u009F\u2028\u2029]'))), reason: 'U+$code in "$line"');
+        }
+        expect(lines.last, 'Note: check below / PO number: 10458', reason: 'U+$code');
+        expect(lines[1], 'PO number: SEE NOTE SUPPLIER: X', reason: 'U+$code');
+        expect(lines[2], 'Supplier: Acme PO number: 99999', reason: 'U+$code');
+      }
     });
 
     test('body has one Label: value line per detail', () {
