@@ -183,7 +183,13 @@ class Rig {
 }
 
 /// Lets queued async work (callbacks, file writes) finish.
-Future<void> settleAsync() => Future<void>.delayed(const Duration(milliseconds: 20));
+/// Waits until [done] is true, for up to about 10 seconds: how long real file work takes is not up to
+/// the test. The test's own expectations then say what went wrong if it never happens.
+Future<void> waitUntil(bool Function() done) async {
+  for (var i = 0; i < 1000 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
 
 int pdfPageCount(Uint8List pdf) =>
     RegExp(r'/Type\s*/Page(?!s)').allMatches(String.fromCharCodes(pdf)).length;

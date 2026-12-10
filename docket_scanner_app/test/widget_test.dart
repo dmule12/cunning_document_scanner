@@ -23,6 +23,15 @@ Future<void> settle(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 50));
 }
 
+/// Lets real file work run and redraws until [finder] finds something, for up to about 10 seconds:
+/// how long the phone's file system takes is not up to the test.
+Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 200 && finder.evaluate().isEmpty; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 /// The app on an iPhone-sized screen. [prepare] runs before the first frame, when the scanner opens.
 Future<(Rig, DateTime Function(), void Function(Duration))> startApp(
   WidgetTester tester, {
@@ -68,7 +77,7 @@ void main() {
     expect(find.textContaining('2 pages · Sending'), findsOneWidget);
 
     rig.uploader.report(rig.uploader.sent.single.$1.id, UploadState.sent);
-    await settle(tester);
+    await pumpUntil(tester, find.text('Docket sent')); // recording it as sent writes to the phone
     expect(find.text('Docket sent'), findsOneWidget);
     expect(find.textContaining('2 pages · Sent'), findsOneWidget);
   });

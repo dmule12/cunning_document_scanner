@@ -40,6 +40,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # A plugin (connectivity_plus, used by the upload plugin) needs the iOS 26 SDK, so Xcode 26 or
+      # later. The runner's default Xcode can be older; use the newest release Xcode it has.
+      - name: Use the newest Xcode on the runner
+        working-directory: .
+        run: |
+          ls -d /Applications/Xcode_*.app
+          xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i -e beta -e release_candidate | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          major=$(xcodebuild -version | awk 'NR==1 {split($2, v, "."); print v[1]}')
+          if [ "$major" -lt 26 ]; then echo "::error::This runner has no Xcode 26 or later"; exit 1; fi
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

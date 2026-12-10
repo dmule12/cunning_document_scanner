@@ -46,7 +46,7 @@ void main() {
       expect(call['source'], ScannerSource.camera);
       expect(call['output'], ScanOutput.images);
       expect((call['ios'] as IosScannerOptions?)?.imageFormat, IosImageFormat.jpg);
-      await settleAsync();
+      await waitUntil(() => rig.scanner.cleaned > 0);
       expect(rig.scanner.cleaned, 1);
       expect(rig.scanner.scratch.listSync(), isEmpty);
     });
@@ -113,7 +113,7 @@ void main() {
     test('once the receiver has it, the docket shows as sent and its PDF is deleted', () async {
       final docket = await scanOne();
       rig.uploader.report(docket.id, UploadState.sent);
-      await settleAsync();
+      await waitUntil(() => controller().dockets.single.isSent);
       expect(controller().statusOf(controller().dockets.single), DocketStatus.sent);
       expect(rig.files(), <String>['${docket.id}.json']);
     });
@@ -173,7 +173,7 @@ void main() {
       final docket = await scanOne();
       rig.uploader.report('11111111-1111-4111-8111-111111111111', UploadState.sent);
       rig.uploader.report(docket.id, UploadState.sent);
-      await settleAsync();
+      await waitUntil(() => controller().dockets.single.isSent);
       rig.uploader.report(docket.id, UploadState.failed, httpStatus: 401);
       expect(controller().statusOf(controller().dockets.single), DocketStatus.sent);
       expect(controller().refused, isFalse);
@@ -213,7 +213,7 @@ void main() {
     test('sent dockets drop off the list after a week', () async {
       final docket = await scanOne();
       rig.uploader.report(docket.id, UploadState.sent);
-      await settleAsync();
+      await waitUntil(() => controller().dockets.single.isSent);
       final (later, _) = await rig.reopen(clock: () => DateTime(2026, 12, 18));
       addTearDown(later.dispose);
       expect(later.dockets, isEmpty);

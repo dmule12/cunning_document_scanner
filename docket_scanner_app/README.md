@@ -54,9 +54,10 @@ checked: the receiver and whatever reads the dockets should treat it as untruste
 
 ## Putting it on an iPhone
 
-You need a Mac with Xcode (from the App Store) and Flutter 3.50 or later
-([install guide](https://docs.flutter.dev/get-started/install/macos)). CocoaPods is not needed: every plugin
-the app uses builds with Swift Package Manager.
+You need a Mac with Xcode 26 or later (from the App Store) and Flutter 3.50 or later
+([install guide](https://docs.flutter.dev/get-started/install/macos)). Older Xcode cannot build the app: a
+plugin the uploader uses needs the iOS 26 SDK. CocoaPods is not needed: every plugin the app uses builds with
+Swift Package Manager.
 
 1. Check the setup, and fetch the app's packages:
 
@@ -120,8 +121,8 @@ flutter test
 
 The tests replace the scanner and the uploader with fakes, so they run without a phone; the uploader tests
 check the exact upload request handed to background_downloader. The GitHub Actions workflow
-`.github/workflows/docket_app.yml` runs them and also compiles the app for iPhone, unsigned, on both an
-Apple-silicon and an Intel Mac runner. When GitHub is short of Macs, a build job can be cancelled after
+`.github/workflows/docket_app.yml` runs them and also compiles the app for iPhone, unsigned, with the newest
+Xcode on both an Apple-silicon and an Intel Mac runner. When GitHub is short of Macs, a build job can be cancelled after
 waiting 15 minutes without starting ("not acquired by Runner"). That is not a build failure: re-run it from
 the Actions tab, or use **Run workflow** there.
 
