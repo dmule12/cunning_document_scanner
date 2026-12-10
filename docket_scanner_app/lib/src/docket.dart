@@ -106,23 +106,34 @@ String docketSubject(Docket docket) {
 }
 
 /// The PDF's file name: readable in a mail client, and safe on every file system.
+///
+/// The PO and the supplier are shortened on their own, so a long supplier name never pushes
+/// the date and time off the end: two dockets from one supplier keep different names.
 String docketFileName(Docket docket, DateTime sentAt) {
-  final po = normalisePoNumber(docket.poNumber) ?? 'no PO';
-  final supplier = oneLine(docket.supplier);
+  final po = _fileNamePart(normalisePoNumber(docket.poNumber) ?? 'no PO', 30);
+  final supplier = _fileNamePart(oneLine(docket.supplier), 40);
   final stamp = '${_date(sentAt)} ${_two(sentAt.hour)}${_two(sentAt.minute)}';
-  final name = <String>['Docket', po, if (supplier.isNotEmpty) supplier, stamp].join(' ');
-  final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9 ._-]'), '-').replaceAll(RegExp(r' {2,}'), ' ');
-  final clipped = safe.length > 100 ? safe.substring(0, 100).trimRight() : safe;
-  return '$clipped.pdf';
+  return '${<String>['Docket', po, if (supplier.isNotEmpty) supplier, stamp].join(' ')}.pdf';
+}
+
+/// [value] with only file-name-safe characters, at most [max] long.
+String _fileNamePart(String value, int max) {
+  final safe = value.replaceAll(RegExp(r'[^A-Za-z0-9 ._-]+'), '-').replaceAll(RegExp(r' {2,}'), ' ').trim();
+  return safe.length > max ? safe.substring(0, max).trimRight() : safe;
 }
 
 /// The email body: one `Label: value` line per detail, so a person can read it and a
-/// script can pick the values out.
+/// script can pick the values out. A note typed on several lines is sent on one line, its
+/// lines joined with ` / `, so no line of it can pass for another detail.
 String docketBody(Docket docket, {required DateTime sentAt, String scannedBy = ''}) {
   final po = normalisePoNumber(docket.poNumber);
   final supplier = oneLine(docket.supplier);
   final who = oneLine(scannedBy);
-  final note = docket.note.trim();
+  final note = docket.note
+      .split(RegExp(r'[\n\r\v\f\u0085\u2028\u2029]'))
+      .map(oneLine)
+      .where((line) => line.isNotEmpty)
+      .join(' / ');
   final lines = <String>[
     'Delivery docket',
     'PO number: ${po ?? 'not on the docket'}',

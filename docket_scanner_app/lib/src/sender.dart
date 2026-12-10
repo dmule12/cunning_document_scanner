@@ -17,7 +17,8 @@ enum MailOutcome {
   /// The phone does not say (Android never does).
   unknown,
 
-  /// No email app is set up on the phone to compose with.
+  /// No email app on the phone can compose a message with the PDF attached (on iPhone:
+  /// no account is set up in Apple Mail).
   unavailable,
 }
 
@@ -75,6 +76,10 @@ class PlatformDocketSender implements DocketSender {
     required String attachmentPath,
   }) async {
     try {
+      // With no account in Apple Mail, iOS can still offer a `mailto:` link to another mail
+      // app, but a link cannot carry the PDF. Both cases go to the share sheet instead.
+      final capabilities = await FlutterEmailSender.getCapabilities();
+      if (!capabilities.canSend || !capabilities.supportsAttachments) return MailOutcome.unavailable;
       final result = await FlutterEmailSender.send(
         Email(recipients: <String>[to], subject: subject, body: body, attachmentPaths: <String>[attachmentPath]),
       );
@@ -89,6 +94,9 @@ class PlatformDocketSender implements DocketSender {
           return MailOutcome.unknown;
       }
     } on FlutterEmailSenderNotAvailableException {
+      return MailOutcome.unavailable;
+    } on FlutterEmailSenderUnsupportedFeatureException {
+      // The composer it found cannot attach files (see above).
       return MailOutcome.unavailable;
     } on FlutterEmailSenderException catch (error) {
       throw SendFailure('The email could not be sent: ${error.message}');

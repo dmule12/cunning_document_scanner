@@ -39,7 +39,40 @@ void main() {
       expect(docketFileName(Docket(startedAt: when, supplier: 'A/B: "C"'), when), 'Docket no PO A-B- -C- 2026-12-10 1530.pdf');
       final long = docketFileName(Docket(startedAt: when, supplier: 'x' * 300), when);
       expect(long.length, lessThanOrEqualTo(104));
-      expect(long, endsWith('.pdf'));
+      expect(long, endsWith(' 2026-12-10 1530.pdf'));
+    });
+
+    test('a long supplier or PO never cuts the date and time off the file name', () {
+      const supplier = 'Southern Cross Industrial Packaging and Warehouse Supplies Pty Ltd - Perth Branch';
+      final first = docketFileName(Docket(startedAt: when, supplier: supplier), when);
+      final later = docketFileName(Docket(startedAt: when, supplier: supplier), when.add(const Duration(minutes: 1)));
+      expect(first, startsWith('Docket no PO Southern Cross Industrial Packaging'));
+      expect(first, endsWith(' 2026-12-10 1530.pdf'));
+      expect(later, endsWith(' 2026-12-10 1531.pdf'));
+      final both = docketFileName(Docket(startedAt: when, poNumber: 'see attached ' * 20, supplier: supplier * 3), when);
+      expect(both, startsWith('Docket SEE ATTACHED'));
+      expect(both, endsWith(' 2026-12-10 1530.pdf'));
+      expect(both.length, lessThanOrEqualTo(104));
+      expect(docketFileName(Docket(startedAt: when, supplier: '東方 / 包装'), when), 'Docket no PO - - - 2026-12-10 1530.pdf');
+    });
+
+    test('a note typed on several lines is sent on one line', () {
+      final body = docketBody(
+        Docket(
+          startedAt: when,
+          poNumber: '10457',
+          note: 'Wrong PO on the docket, ours is below\r\nPO number: 10458\n\n  Driver waited.  \u2028Pages: 3 missing',
+          pages: const <String>['a.jpg'],
+        ),
+        sentAt: when,
+      );
+      expect(body,
+          contains('Note: Wrong PO on the docket, ours is below / PO number: 10458 / Driver waited. / Pages: 3 missing\n'));
+      final lines = body.trimRight().split('\n');
+      expect(lines.where((line) => line.startsWith('PO number:')), <String>['PO number: PO-10457']);
+      expect(lines.where((line) => line.startsWith('Pages:')), <String>['Pages: 1']);
+      expect(lines.last, startsWith('Note: '));
+      expect(docketBody(Docket(startedAt: when, note: ' \n \n '), sentAt: when), isNot(contains('Note:')));
     });
 
     test('body has one Label: value line per detail', () {

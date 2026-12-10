@@ -183,7 +183,7 @@ packages:
     source: hosted
     version: "1.0.0"
   flutter_email_sender_method_channel:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: flutter_email_sender_method_channel
       sha256: ea36ee75f0b3da80b735b18c0fee4665dc858a12309af65cb0fbc69fda7618a0

@@ -10,8 +10,8 @@ single PDF to one address, where they can be filed or read by a script.
 
 The docket stays on the phone, even if the app is closed, until the email is known to have gone. If Mail
 saves it as a draft or it is cancelled, the docket is still there to send again. If the phone has no account
-in Apple's Mail app, the share sheet opens instead (Gmail, Outlook and so on); the app then asks whether it
-was sent before clearing the docket.
+in Apple's Mail app (for example, staff use the Gmail or Outlook app), the share sheet opens instead, with the
+PDF and the address to send it to; the app then asks whether it was sent before clearing the docket.
 
 Scanning uses [cunning_document_scanner](https://pub.dev/packages/cunning_document_scanner) 3.1.0 from
 pub.dev, which uses Apple's own document camera on iPhone. (The copy of the plugin in the folder above this
@@ -35,9 +35,12 @@ Note: 2 cartons short
 ```
 
 `10457`, `po 10457`, `P.O. #10457` and `PO-10457` are all sent as `PO-10457`. Anything else typed in the PO
-field is sent as typed, in capitals. `Scanned by` and `Note` appear only when filled in.
+field is sent as typed, in capitals. `Scanned by` and `Note` appear only when filled in. A note typed on
+several lines is sent on one line, its lines joined with ` / `, so it can never add a line that looks like
+another detail.
 
-Attachment: `Docket PO-10457 Supplier name 2026-12-10 1530.pdf`, one page per scanned page.
+Attachment: `Docket PO-10457 Supplier name 2026-12-10 1530.pdf`, one page per scanned page. A long PO or
+supplier is shortened in the file name (30 and 40 characters), so the date and time are always there.
 
 ## Putting it on an iPhone
 
@@ -90,7 +93,9 @@ App), add the staff as testers in App Store Connect, and they install it from th
 flutter test
 ```
 
-The tests replace the scanner, Mail and the share sheet with fakes, so they run without a phone. The GitHub
+The tests replace the scanner, Mail and the share sheet with fakes, so they run without a phone.
+`test/sender_test.dart` goes further: it runs the email and share plugins' own code and fakes only what
+iOS and Android answer, including an iPhone with no Mail account. The GitHub
 Actions workflow `.github/workflows/docket_app.yml` runs them and also compiles the app for iPhone on a Mac
 runner, unsigned.
 
