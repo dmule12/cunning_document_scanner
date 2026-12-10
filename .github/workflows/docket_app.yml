@@ -1,0 +1,41 @@
+name: Docket Scanner app
+
+on:
+  push:
+    paths:
+      - "docket_scanner_app/**"
+      - ".github/workflows/docket_app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: docket_scanner_app
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  ios-build:
+    # Proves the app compiles for iPhone (Swift Package Manager, plugins, Info.plist). Unsigned: it
+    # cannot be installed; signing happens on your Mac with your Apple developer account.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
