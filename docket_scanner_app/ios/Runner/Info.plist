@@ -68,10 +68,6 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Docket Scanner uses the camera to scan delivery dockets.</string>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>mailto</string>
-	</array>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>en</string>

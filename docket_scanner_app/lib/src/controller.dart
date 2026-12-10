@@ -1,30 +1,29 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show Rect;
+import 'dart:math';
 
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 
+import 'config.dart';
 import 'docket.dart';
-import 'docket_store.dart';
+import 'outbox.dart';
 import 'pdf_maker.dart';
-import 'sender.dart';
-import 'settings.dart';
+import 'uploader.dart';
 
 /// What a scan did, for the screen to tell the person.
 sealed class ScanOutcome {
   const ScanOutcome();
 }
 
-/// Pages were added to the docket. [dropped] pages went over [maxPages] and were left out.
-final class PagesAdded extends ScanOutcome {
-  const PagesAdded(this.count, {this.dropped = 0});
-  final int count;
+/// The docket was saved on the phone and handed over to be sent. [dropped] pages went over [maxPages].
+final class DocketQueued extends ScanOutcome {
+  const DocketQueued(this.docket, {this.dropped = 0});
+  final Docket docket;
   final int dropped;
 }
 
-/// The scanner was closed without scanning anything.
+/// The scanner was closed without scanning anything (or a scan was already under way).
 final class ScanCancelled extends ScanOutcome {
   const ScanCancelled();
 }
@@ -34,9 +33,10 @@ final class CameraNotAllowed extends ScanOutcome {
   const CameraNotAllowed();
 }
 
-/// The docket already has [maxPages] pages.
-final class DocketFull extends ScanOutcome {
-  const DocketFull();
+/// This build cannot send dockets; [message] says why.
+final class NotSetUp extends ScanOutcome {
+  const NotSetUp(this.message);
+  final String message;
 }
 
 /// The scan failed; [message] says why.
@@ -45,255 +45,209 @@ final class ScanFailed extends ScanOutcome {
   final String message;
 }
 
-/// What sending did, for the screen to tell the person.
-sealed class SendOutcome {
-  const SendOutcome();
+/// How a docket on the list is doing.
+enum DocketStatus {
+  /// On its way.
+  sending,
+
+  /// Waiting for a signal (or for the receiver); it sends by itself.
+  waiting,
+
+  /// The receiver has it.
+  sent,
+
+  /// The receiver refused this phone's upload token: the app needs rebuilding with current settings.
+  refused,
 }
 
-/// No address to send dockets to has been set.
-final class NeedsDocketEmail extends SendOutcome {
-  const NeedsDocketEmail();
-}
-
-/// The docket has no pages yet.
-final class NothingToSend extends SendOutcome {
-  const NothingToSend();
-}
-
-/// Something else is still in progress (a second tap on Send, for example).
-final class StillWorking extends SendOutcome {
-  const StillWorking();
-}
-
-/// The email was sent (or queued to send) and the docket was cleared for the next one.
-final class DocketSent extends SendOutcome {
-  const DocketSent(this.to);
-  final String to;
-}
-
-/// The email was saved as a draft; the docket stays on the phone.
-final class SavedAsDraft extends SendOutcome {
-  const SavedAsDraft();
-}
-
-/// The email or share sheet was closed without sending; the docket stays on the phone.
-final class NotSent extends SendOutcome {
-  const NotSent();
-}
-
-/// The phone cannot tell whether the email went, so the person is asked.
-final class AskIfSent extends SendOutcome {
-  const AskIfSent(this.to, {required this.viaShareSheet});
-  final String to;
-
-  /// True when there was no email account to compose with and the share sheet was used.
-  final bool viaShareSheet;
-}
-
-/// Sending failed; [message] says why. The docket stays on the phone.
-final class SendFailed extends SendOutcome {
-  const SendFailed(this.message);
-  final String message;
-}
-
-/// The app's state and everything it does: one docket at a time, kept on the phone until it
-/// has been sent.
+/// Scans dockets, keeps each one on the phone, and has it uploaded in the background until the
+/// receiver has it.
 class DocketController extends ChangeNotifier {
   DocketController({
-    required this.store,
-    required this.settingsStore,
-    required this.sender,
     required this.outbox,
+    required this.uploader,
+    required this.config,
     PdfMaker? makePdf,
     DateTime Function()? clock,
-  })  : _makePdf = makePdf ?? makePdfInBackground,
-        _clock = clock ?? DateTime.now;
+    Random? random,
+  }) : _makePdf = makePdf ?? makePdfInBackground,
+       _clock = clock ?? DateTime.now,
+       _random = random ?? Random.secure();
 
-  final DocketStore store;
-  final SettingsStore settingsStore;
-  final DocketSender sender;
-
-  /// Where the PDF being sent is written. It is emptied before each send and once a
-  /// docket is finished.
-  final Directory outbox;
-
+  final Outbox outbox;
+  final DocketUploader uploader;
+  final UploadConfig config;
   final PdfMaker _makePdf;
   final DateTime Function() _clock;
+  final Random _random;
 
-  late Docket _docket = Docket.empty(_clock());
-  AppSettings _settings = const AppSettings();
-  String? _busy;
-
-  Docket get docket => _docket;
-  AppSettings get settings => _settings;
-
-  /// What the app is doing right now, or null when it is free.
-  String? get busy => _busy;
-
-  /// The scanner's JPEG quality on iPhone: small files that still read clearly.
-  @visibleForTesting
   static final IosScannerOptions iosOptions =
       IosScannerOptions(imageFormat: IosImageFormat.jpg, jpgCompressionQuality: 0.6);
 
-  /// Reads the saved settings and any docket left from last time.
+  List<Docket> _dockets = <Docket>[];
+  final Map<String, DocketStatus> _status = <String, DocketStatus>{};
+  bool _busy = false;
+  bool _started = false;
+  Future<void>? _resending;
+
+  /// Dockets on the phone, newest first: every unsent one, and sent ones from the last week.
+  List<Docket> get dockets => List<Docket>.unmodifiable(_dockets);
+
+  /// True while the scanner is open or a scan is being saved.
+  bool get busy => _busy;
+
+  DocketStatus statusOf(Docket docket) => docket.isSent ? DocketStatus.sent : _status[docket.id] ?? DocketStatus.sending;
+
+  /// Whether the receiver has refused this phone's uploads.
+  bool get refused => _dockets.any((d) => !d.isSent && _status[d.id] == DocketStatus.refused);
+
+  /// Reads the dockets kept on the phone and makes sure every unsent one is on its way.
   Future<void> load() async {
-    _settings = await settingsStore.load();
-    _docket = await store.load(_clock());
+    try {
+      await outbox.prune(_clock());
+      _dockets = await outbox.load();
+    } on FileSystemException {
+      _dockets = <Docket>[];
+    }
+    notifyListeners();
+    if (!config.isReady) return;
+    try {
+      await uploader.start(_onUpdate);
+      _started = true;
+    } on Object {
+      return; // tried again by sendWaiting
+    }
+    await sendWaiting();
+  }
+
+  /// Hands every unsent docket that is not already on its way to the uploader again. Called at launch, when
+  /// the app comes back to the front, and every few minutes while it is open.
+  Future<void> sendWaiting() {
+    return _resending ??= _sendWaiting().whenComplete(() => _resending = null);
+  }
+
+  Future<void> _sendWaiting() async {
+    if (!config.isReady) return;
+    if (!_started) {
+      try {
+        await uploader.start(_onUpdate);
+        _started = true;
+      } on Object {
+        return;
+      }
+    }
+    for (final docket in _dockets.where((d) => !d.isSent).toList()) {
+      // A refused token stays refused until a new copy of the app (with a new token) starts,
+      // so trying again before then only adds more refused uploads.
+      if (_status[docket.id] == DocketStatus.refused) continue;
+      UploadState? state;
+      try {
+        state = await uploader.stateOf(docket.id);
+      } on Object {
+        state = null;
+      }
+      switch (state) {
+        case UploadState.sent:
+          await _markSent(docket.id);
+        case UploadState.sending:
+          _status[docket.id] = DocketStatus.sending;
+        case UploadState.waiting:
+          _status[docket.id] = DocketStatus.waiting;
+        case UploadState.failed || null:
+          await _handOver(docket);
+      }
+    }
     notifyListeners();
   }
 
-  /// The file of a page of the current docket.
-  String pagePath(String page) => store.pathOf(page);
-
-  /// Records what was typed. The docket is saved straight away.
-  void updateDetails({String? poNumber, String? supplier, String? note}) {
-    _docket = _docket.copyWith(poNumber: poNumber, supplier: supplier, note: note);
+  /// Opens the scanner; a finished scan becomes one PDF, saved on the phone and handed over to be sent.
+  Future<ScanOutcome> scan() async {
+    final problem = config.problem;
+    if (problem != null) return NotSetUp(problem);
+    if (_busy) return const ScanCancelled();
+    _busy = true;
     notifyListeners();
-    unawaited(_saveQuietly());
-  }
-
-  /// Opens the scanner and adds what it returns to the docket.
-  Future<ScanOutcome> scan(ScannerSource source) async {
-    if (_busy != null) return const ScanCancelled();
-    final room = maxPages - _docket.pages.length;
-    if (room <= 0) return const DocketFull();
-    _setBusy('Scanning');
     try {
       final result = await CunningDocumentScanner.scanDocuments(
-        noOfPages: room,
-        scannerSource: source,
+        noOfPages: maxPages,
+        scannerSource: ScannerSource.camera,
         output: ScanOutput.images,
         iosScannerOptions: iosOptions,
       );
       if (result == null || result.images.isEmpty) return const ScanCancelled();
-      final names = await store.importPages(result.images);
-      _docket = _docket.copyWith(pages: <String>[..._docket.pages, ...names]);
-      await _saveQuietly(); // saved before the pages are reported, so closing the app cannot lose them
-      return PagesAdded(names.length, dropped: result.discardedPages);
+      final pages = <Uint8List>[for (final path in result.images.take(maxPages)) await File(path).readAsBytes()];
+      final scannedAt = _clock();
+      final docket = Docket(id: newDocketId(_random), scannedAt: isoWithOffset(scannedAt), pages: pages.length);
+      final pdf = await _makePdf(pages, docketTitle(scannedAt));
+      await outbox.add(docket, pdf);
+      _dockets = <Docket>[docket, ..._dockets];
+      await _handOver(docket);
+      final dropped = result.discardedPages + max<int>(0, result.images.length - maxPages);
+      return DocketQueued(docket, dropped: dropped);
     } on CunningDocumentScannerException catch (error) {
       if (error.code == 'permission_denied') return const CameraNotAllowed();
       return ScanFailed('The scanner stopped: ${error.message}${error.code == null ? '' : ' (${error.code})'}');
     } on FileSystemException catch (error) {
-      return ScanFailed('The scanned pages could not be saved on this phone: ${error.message}');
+      return ScanFailed('The docket could not be saved on this phone: ${error.message}');
+    } on Object catch (error) {
+      return ScanFailed('The docket could not be made into a PDF: $error');
     } finally {
       unawaited(_cleanScannerCache());
-      _setBusy(null);
+      _busy = false;
+      notifyListeners();
     }
   }
 
-  /// Removes one page from the docket and deletes its file.
-  Future<void> removePage(int index) async {
-    if (_busy != null || index < 0 || index >= _docket.pages.length) return;
-    final page = _docket.pages[index];
-    _docket = _docket.copyWith(pages: <String>[..._docket.pages]..removeAt(index));
-    notifyListeners();
-    await _saveQuietly();
-    await store.deletePages(<String>[page]);
-  }
-
-  /// Makes the PDF and opens an email to the docket address with it attached.
-  ///
-  /// The docket is cleared only once the email is known to have gone: when Apple Mail
-  /// says so, or when the person confirms it after [AskIfSent].
-  Future<SendOutcome> send({Rect? shareOrigin}) async {
-    if (_busy != null) return const StillWorking();
-    if (_docket.pages.isEmpty) return const NothingToSend();
-    if (!_settings.hasDocketEmail) return const NeedsDocketEmail();
-    final docket = _docket;
-    final to = _settings.docketEmail.trim();
-    final sentAt = _clock();
-    final subject = docketSubject(docket);
-    final body = docketBody(docket, sentAt: sentAt, scannedBy: _settings.scannedBy);
-    _setBusy('Preparing the PDF');
+  Future<void> _handOver(Docket docket) async {
+    _status[docket.id] = DocketStatus.sending;
+    bool accepted;
     try {
-      final pages = <Uint8List>[
-        for (final page in docket.pages) await File(store.pathOf(page)).readAsBytes(),
-      ];
-      final pdf = await _makePdf(pages, subject);
-      await _emptyOutbox();
-      await outbox.create(recursive: true);
-      final file = File(p.join(outbox.path, docketFileName(docket, sentAt)));
-      await file.writeAsBytes(pdf, flush: true);
-      _setBusy('Opening the email');
-      final outcome = await sender.email(to: to, subject: subject, body: body, attachmentPath: file.path);
-      switch (outcome) {
-        case MailOutcome.sent:
-          await _finish();
-          return DocketSent(to);
-        case MailOutcome.saved:
-          return const SavedAsDraft();
-        case MailOutcome.cancelled:
-          return const NotSent();
-        case MailOutcome.unknown:
-          return AskIfSent(to, viaShareSheet: false);
-        case MailOutcome.unavailable:
-          _setBusy('Opening the share sheet');
-          final shared = await sender.share(
-            attachmentPath: file.path,
-            subject: subject,
-            text: '${body}Send to: $to\n',
-            origin: shareOrigin,
-          );
-          return shared == ShareOutcome.dismissed ? const NotSent() : AskIfSent(to, viaShareSheet: true);
-      }
-    } on SendFailure catch (error) {
-      return SendFailed(error.message);
-    } on FileSystemException catch (error) {
-      return SendFailed('The PDF could not be made on this phone: ${error.message}');
-    } catch (error) {
-      return SendFailed('The PDF could not be made: $error');
-    } finally {
-      _setBusy(null);
+      accepted = await uploader.send(docket);
+    } on Object {
+      accepted = false;
     }
-  }
-
-  /// The person confirmed the email went: clear the docket for the next one.
-  Future<void> confirmSent() => _finish();
-
-  /// Throws the current docket away, pages and all.
-  Future<void> discard() => _finish();
-
-  /// Saves new settings.
-  Future<void> saveSettings(AppSettings settings) async {
-    await settingsStore.save(settings);
-    _settings = settings;
+    if (!accepted) _status[docket.id] = DocketStatus.waiting; // handed over again by sendWaiting
     notifyListeners();
   }
 
-  Future<void> _finish() async {
-    _docket = Docket.empty(_clock());
-    notifyListeners();
-    await store.clear();
-    await _emptyOutbox();
-  }
-
-  Future<void> _saveQuietly() async {
-    try {
-      await store.save(_docket);
-    } catch (_) {
-      // A failed save leaves the docket in memory, so sending still works; the next change
-      // tries again.
+  void _onUpdate(UploadUpdate update) {
+    final index = _dockets.indexWhere((d) => d.id == update.id);
+    if (index < 0 || _dockets[index].isSent) return;
+    switch (update.state) {
+      case UploadState.sent:
+        unawaited(_markSent(update.id).then((_) => notifyListeners()));
+        return;
+      case UploadState.sending:
+        _status[update.id] = DocketStatus.sending;
+      case UploadState.waiting:
+        _status[update.id] = DocketStatus.waiting;
+      case UploadState.failed:
+        final code = update.httpStatus;
+        _status[update.id] = code == 401 || code == 403 ? DocketStatus.refused : DocketStatus.waiting;
     }
+    notifyListeners();
   }
 
-  Future<void> _emptyOutbox() async {
+  Future<void> _markSent(String id) async {
+    final index = _dockets.indexWhere((d) => d.id == id);
+    if (index < 0 || _dockets[index].isSent) return;
+    final now = _clock();
     try {
-      if (await outbox.exists()) await outbox.delete(recursive: true);
+      final sent = await outbox.markSent(_dockets[index], now);
+      final again = _dockets.indexWhere((d) => d.id == id);
+      if (again >= 0) _dockets[again] = sent;
     } on FileSystemException {
-      // a stale PDF left behind is harmless; the next send tries again
+      final again = _dockets.indexWhere((d) => d.id == id);
+      if (again >= 0) _dockets[again] = _dockets[again].markSent(now); // shown as sent; the record catches up next launch
     }
+    _status.remove(id);
   }
 
   Future<void> _cleanScannerCache() async {
     try {
       await CunningDocumentScanner.cleanCache();
-    } catch (_) {
+    } on Object {
       // the scanner's own cache; the system reclaims it in time
     }
-  }
-
-  void _setBusy(String? what) {
-    _busy = what;
-    notifyListeners();
   }
 }

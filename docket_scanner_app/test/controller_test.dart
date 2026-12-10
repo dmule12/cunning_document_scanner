@@ -3,209 +3,242 @@ import 'dart:io';
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:docket_scanner/src/controller.dart';
 import 'package:docket_scanner/src/docket.dart';
-import 'package:docket_scanner/src/sender.dart';
-import 'package:docket_scanner/src/settings.dart';
+import 'package:docket_scanner/src/uploader.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import 'helpers.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Rig rig;
-  DocketController controller() => rig.controller;
 
-  setUp(() async => rig = await Rig.create(settings: withEmail, clock: () => DateTime(2026, 12, 10, 15, 30)));
+  setUp(() async => rig = await Rig.create());
   tearDown(() => rig.dispose());
 
+  DocketController controller() => rig.controller;
+
+  Future<Docket> scanOne({int pages = 2}) async {
+    rig.scanner.willScan(pages);
+    final outcome = await controller().scan();
+    expect(outcome, isA<DocketQueued>());
+    return (outcome as DocketQueued).docket;
+  }
+
   group('scanning', () {
-    test('copies the pages into the docket, saves it and empties the scanner cache', () async {
-      rig.scanner.willScan(2);
-      final outcome = await controller().scan(ScannerSource.camera);
-      expect(outcome, isA<PagesAdded>().having((o) => o.count, 'count', 2));
-      final pages = controller().docket.pages;
-      expect(pages, hasLength(2));
-      for (final page in pages) {
-        expect(p.dirname(controller().pagePath(page)), rig.docketFolder.path);
-        expect(File(controller().pagePath(page)).existsSync(), isTrue);
-      }
-      expect(rig.scanner.cleaned, 1);
-      expect(rig.scanner.scratch.listSync(), isEmpty); // the scanner's own copies are gone
+    test('a scan becomes one PDF on the phone, handed straight over to be sent', () async {
+      final docket = await scanOne(pages: 3);
+      expect(isDocketId(docket.id), isTrue);
+      expect(docket.pages, 3);
+      expect(docket.scannedAt, startsWith('2026-12-10T15:30:12'));
+      expect(rig.files(), <String>['${docket.id}.json', '${docket.id}.pdf']);
+      final (handed, pdf) = rig.uploader.sent.single;
+      expect(handed.id, docket.id);
+      expect(pdfPageCount(pdf), 3);
+      expect(controller().dockets.single.id, docket.id);
+      expect(controller().statusOf(docket), DocketStatus.sending);
+      expect(controller().busy, isFalse);
+    });
+
+    test('asks the scanner for camera pages as JPEG, and clears its cache afterwards', () async {
+      await scanOne();
       final call = rig.scanner.calls.single;
+      expect(call['noOfPages'], maxPages);
       expect(call['source'], ScannerSource.camera);
       expect(call['output'], ScanOutput.images);
-      expect(call['noOfPages'], maxPages);
-      final ios = call['ios']! as IosScannerOptions;
-      expect(ios.imageFormat, IosImageFormat.jpg);
-      expect(ios.jpgCompressionQuality, 0.6);
-      final reopened = await rig.reopen();
-      expect(reopened.docket.pages, pages);
+      expect((call['ios'] as IosScannerOptions?)?.imageFormat, IosImageFormat.jpg);
+      await settleAsync();
+      expect(rig.scanner.cleaned, 1);
+      expect(rig.scanner.scratch.listSync(), isEmpty);
     });
 
-    test('more scans add pages after the ones already there, within the page limit', () async {
-      rig.scanner.willScan(2);
-      await controller().scan(ScannerSource.camera);
-      final first = controller().docket.pages;
-      rig.scanner.willScan(1, discarded: 3);
-      final outcome = await controller().scan(ScannerSource.gallery);
-      expect(outcome, isA<PagesAdded>().having((o) => o.dropped, 'dropped', 3));
-      expect(controller().docket.pages.take(2), first);
-      expect(controller().docket.pages, hasLength(3));
-      expect(rig.scanner.calls.last['noOfPages'], maxPages - 2);
-      expect(rig.scanner.calls.last['source'], ScannerSource.gallery);
+    test('each docket gets its own id', () async {
+      final a = await scanOne();
+      final b = await scanOne();
+      expect(a.id, isNot(b.id));
+      expect(controller().dockets.map((d) => d.id), <String>[b.id, a.id]);
     });
 
-    test('a cancelled scan changes nothing', () async {
+    test('closing the scanner sends nothing', () async {
       rig.scanner.replies.add(null);
-      expect(await controller().scan(ScannerSource.camera), isA<ScanCancelled>());
-      expect(controller().docket.pages, isEmpty);
-      expect(controller().busy, isNull);
+      expect(await controller().scan(), isA<ScanCancelled>());
+      rig.scanner.replies.add(const ScanResult(images: <String>[]));
+      expect(await controller().scan(), isA<ScanCancelled>());
+      expect(rig.uploader.sent, isEmpty);
+      expect(rig.files(), isEmpty);
     });
 
-    test('camera permission refused, and other scanner errors, are told apart', () async {
-      rig.scanner.replies.add(const CunningDocumentScannerException.permissionDenied());
-      expect(await controller().scan(ScannerSource.camera), isA<CameraNotAllowed>());
+    test('a refused camera is reported as such', () async {
+      rig.scanner.replies.add(CunningDocumentScannerException.permissionDenied());
+      expect(await controller().scan(), isA<CameraNotAllowed>());
+    });
+
+    test('other scanner errors are reported, and nothing is sent', () async {
       rig.scanner.replies.add(const CunningDocumentScannerException('busy', code: 'ALREADY_ACTIVE'));
-      final failed = await controller().scan(ScannerSource.camera);
-      expect(failed, isA<ScanFailed>().having((o) => o.message, 'message', contains('ALREADY_ACTIVE')));
-      expect(controller().busy, isNull);
+      final outcome = await controller().scan();
+      expect(outcome, isA<ScanFailed>().having((o) => o.message, 'message', contains('busy')));
+      expect(rig.uploader.sent, isEmpty);
     });
 
-    test('a full docket does not open the scanner', () async {
-      rig.scanner.willScan(maxPages);
-      await controller().scan(ScannerSource.camera);
-      expect(await controller().scan(ScannerSource.camera), isA<DocketFull>());
+    test('a page the phone cannot read fails the scan rather than sending part of a docket', () async {
+      rig.scanner.replies.add(const ScanResult(images: <String>['/nowhere/DOCUMENT_SCAN_x.jpg']));
+      expect(await controller().scan(), isA<ScanFailed>());
+      expect(rig.uploader.sent, isEmpty);
+      expect(rig.files(), isEmpty);
+    });
+
+    test('pages beyond the limit are reported as left out', () async {
+      rig.scanner.willScan(2, discarded: 1);
+      final outcome = await controller().scan() as DocketQueued;
+      expect(outcome.dropped, 1);
+    });
+
+    test('a second scan while one is open is ignored', () async {
+      rig.scanner.willScan(1);
+      final first = controller().scan();
+      expect(await controller().scan(), isA<ScanCancelled>());
+      expect(await first, isA<DocketQueued>());
       expect(rig.scanner.calls, hasLength(1));
     });
 
-    test('removing a page deletes its file', () async {
-      rig.scanner.willScan(3);
-      await controller().scan(ScannerSource.camera);
-      final pages = controller().docket.pages;
-      await controller().removePage(1);
-      expect(controller().docket.pages, <String>[pages[0], pages[2]]);
-      expect(File(controller().pagePath(pages[1])).existsSync(), isFalse);
-      await controller().removePage(9); // out of range: ignored
-      expect(controller().docket.pages, hasLength(2));
-    });
-  });
-
-  group('details', () {
-    test('are saved as they are typed', () async {
-      controller().updateDetails(poNumber: '10457');
-      controller().updateDetails(supplier: 'Acme Packaging', note: 'short');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      final reopened = await rig.reopen();
-      expect(reopened.docket.poNumber, '10457');
-      expect(reopened.docket.supplier, 'Acme Packaging');
-      expect(reopened.docket.note, 'short');
+    test('a build without upload settings does not open the scanner', () async {
+      final bare = await Rig.create(config: notSetUp);
+      addTearDown(bare.dispose);
+      expect(await bare.controller.scan(), isA<NotSetUp>());
+      expect(bare.scanner.calls, isEmpty);
+      expect(bare.uploader.starts, 0);
     });
   });
 
   group('sending', () {
-    Future<void> scanned({int pages = 2}) async {
-      controller().updateDetails(poNumber: 'po 10457', supplier: 'Acme Packaging');
-      rig.scanner.willScan(pages);
-      await controller().scan(ScannerSource.camera);
-    }
-
-    test('needs pages, and an address to send to', () async {
-      expect(await controller().send(), isA<NothingToSend>());
-      await scanned();
-      await controller().saveSettings(const AppSettings());
-      expect(await controller().send(), isA<NeedsDocketEmail>());
-      expect(rig.sender.sent, isEmpty);
+    test('once the receiver has it, the docket shows as sent and its PDF is deleted', () async {
+      final docket = await scanOne();
+      rig.uploader.report(docket.id, UploadState.sent);
+      await settleAsync();
+      expect(controller().statusOf(controller().dockets.single), DocketStatus.sent);
+      expect(rig.files(), <String>['${docket.id}.json']);
     });
 
-    test('emails one PDF of every page; once Mail says sent, the docket is cleared', () async {
-      await scanned(pages: 3);
-      final pageFiles = controller().docket.pages.map(controller().pagePath).toList();
-      final outcome = await controller().send();
-      expect(outcome, isA<DocketSent>().having((o) => o.to, 'to', 'dockets@example.com'));
-      final mail = rig.sender.sent.single;
-      expect(mail.kind, 'email');
-      expect(mail.to, 'dockets@example.com');
-      expect(mail.subject, 'Delivery docket PO-10457 - Acme Packaging');
-      expect(mail.body, contains('PO number: PO-10457\n'));
-      expect(mail.body, contains('Pages: 3\n'));
-      expect(mail.body, contains('Scanned by: Sam\n'));
-      expect(p.basename(mail.attachmentPath), 'Docket PO-10457 Acme Packaging 2026-12-10 1530.pdf');
-      expect(String.fromCharCodes(mail.pdf.sublist(0, 5)), '%PDF-');
-      expect(pdfPageCount(mail.pdf), 3);
-      expect(controller().docket.isBlank, isTrue);
-      expect(controller().busy, isNull);
-      for (final file in pageFiles) {
-        expect(File(file).existsSync(), isFalse);
-      }
-      expect(rig.outbox.existsSync(), isFalse);
-      expect((await rig.reopen()).docket.isBlank, isTrue);
+    test('no signal shows as waiting, and the docket stays', () async {
+      final docket = await scanOne();
+      rig.uploader.report(docket.id, UploadState.waiting);
+      expect(controller().statusOf(docket), DocketStatus.waiting);
+      expect(rig.files(), contains('${docket.id}.pdf'));
     });
 
-    test('a draft, or a discarded email, keeps the docket', () async {
-      await scanned();
-      rig.sender.mail = MailOutcome.saved;
-      expect(await controller().send(), isA<SavedAsDraft>());
-      expect(controller().docket.pages, hasLength(2));
-      rig.sender.mail = MailOutcome.cancelled;
-      expect(await controller().send(), isA<NotSent>());
-      expect(controller().docket.pages, hasLength(2));
-      expect(rig.outbox.listSync(), hasLength(1)); // only the latest PDF is kept
+    test('an upload that gave up is handed over again later', () async {
+      final docket = await scanOne();
+      rig.uploader.report(docket.id, UploadState.failed, httpStatus: 503);
+      expect(controller().statusOf(docket), DocketStatus.waiting);
+      await controller().sendWaiting();
+      expect(rig.uploader.sent.map((s) => s.$1.id), <String>[docket.id, docket.id]);
+      expect(controller().statusOf(docket), DocketStatus.sending);
     });
 
-    test('when the phone cannot say, the person is asked; yes clears the docket', () async {
-      await scanned();
-      rig.sender.mail = MailOutcome.unknown;
-      final outcome = await controller().send();
-      expect(outcome, isA<AskIfSent>().having((o) => o.viaShareSheet, 'viaShareSheet', isFalse));
-      expect(controller().docket.pages, hasLength(2));
-      await controller().confirmSent();
-      expect(controller().docket.isBlank, isTrue);
-      expect(rig.docketFolder.existsSync(), isFalse);
+    test('a refused token is shown, and the docket is kept for the next copy of the app', () async {
+      final docket = await scanOne();
+      rig.uploader.report(docket.id, UploadState.failed, httpStatus: 401);
+      expect(controller().statusOf(docket), DocketStatus.refused);
+      expect(controller().refused, isTrue);
+      await controller().sendWaiting();
+      expect(rig.uploader.sent, hasLength(1), reason: 'the same token would only be refused again');
+      expect(controller().statusOf(docket), DocketStatus.refused);
+      expect(rig.files(), contains('${docket.id}.pdf'));
+
+      final (again, uploader) = await rig.reopen();
+      addTearDown(again.dispose);
+      expect(uploader.sent.single.$1.id, docket.id);
+      expect(again.refused, isFalse);
     });
 
-    test('with no email account, the share sheet is offered with the address to send to', () async {
-      await scanned();
-      rig.sender.mail = MailOutcome.unavailable;
-      final outcome = await controller().send();
-      expect(outcome, isA<AskIfSent>().having((o) => o.viaShareSheet, 'viaShareSheet', isTrue));
-      final share = rig.sender.sent.last;
-      expect(share.kind, 'share');
-      expect(share.body, contains('Send to: dockets@example.com'));
-      expect(pdfPageCount(share.pdf), 2);
-      rig.sender.shared = ShareOutcome.dismissed;
-      expect(await controller().send(), isA<NotSent>());
-      expect(controller().docket.pages, hasLength(2));
+    test('if the phone will not take the upload, the docket waits and is handed over later', () async {
+      rig.uploader.accept = false;
+      final docket = await scanOne();
+      expect(controller().statusOf(docket), DocketStatus.waiting);
+      rig.uploader.accept = Exception('boom');
+      await controller().sendWaiting();
+      expect(controller().statusOf(docket), DocketStatus.waiting);
+      rig.uploader.accept = true;
+      await controller().sendWaiting();
+      expect(controller().statusOf(docket), DocketStatus.sending);
     });
 
-    test('a failure keeps the docket and says why', () async {
-      await scanned();
-      rig.sender.failure = const SendFailure('The email could not be sent: no network');
-      final outcome = await controller().send();
-      expect(outcome, isA<SendFailed>().having((o) => o.message, 'message', contains('no network')));
-      expect(controller().docket.pages, hasLength(2));
-      expect(controller().busy, isNull);
+    test('uploads already on their way are not handed over twice', () async {
+      await scanOne();
+      await controller().sendWaiting();
+      await controller().sendWaiting();
+      expect(rig.uploader.sent, hasLength(1));
     });
 
-    test('a page file that has gone is reported, not sent half-done', () async {
-      await scanned();
-      await File(controller().pagePath(controller().docket.pages.first)).delete();
-      final outcome = await controller().send();
-      expect(outcome, isA<SendFailed>());
-      expect(rig.sender.sent, isEmpty);
+    test('updates for unknown or already-sent dockets are ignored', () async {
+      final docket = await scanOne();
+      rig.uploader.report('11111111-1111-4111-8111-111111111111', UploadState.sent);
+      rig.uploader.report(docket.id, UploadState.sent);
+      await settleAsync();
+      rig.uploader.report(docket.id, UploadState.failed, httpStatus: 401);
+      expect(controller().statusOf(controller().dockets.single), DocketStatus.sent);
+      expect(controller().refused, isFalse);
+    });
+  });
+
+  group('after the app was closed', () {
+    test('dockets are still there, and unsent ones are handed over again', () async {
+      final docket = await scanOne();
+      rig.uploader.states.remove(docket.id); // the phone forgot the upload
+      final (again, uploader) = await rig.reopen();
+      addTearDown(again.dispose);
+      expect(again.dockets.single.id, docket.id);
+      expect(uploader.starts, 1);
+      expect(uploader.sent.single.$1.id, docket.id);
     });
 
-    test('a second tap while sending does nothing', () async {
-      await scanned();
-      final first = controller().send();
-      expect(await controller().send(), isA<StillWorking>());
-      expect(await first, isA<DocketSent>());
-      expect(rig.sender.sent, hasLength(1));
+    test('an upload that finished while the app was closed is recorded as sent', () async {
+      final docket = await scanOne();
+      rig.uploader.states[docket.id] = UploadState.sent;
+      final (again, uploader) = await rig.reopen();
+      addTearDown(again.dispose);
+      expect(again.statusOf(again.dockets.single), DocketStatus.sent);
+      expect(uploader.sent, isEmpty);
+      expect(rig.files(), <String>['${docket.id}.json']);
     });
 
-    test('discard deletes the docket', () async {
-      await scanned();
-      await controller().discard();
-      expect(controller().docket.isBlank, isTrue);
-      expect(rig.docketFolder.existsSync(), isFalse);
+    test('an upload still going is left alone', () async {
+      final docket = await scanOne();
+      rig.uploader.states[docket.id] = UploadState.waiting;
+      final (again, uploader) = await rig.reopen();
+      addTearDown(again.dispose);
+      expect(uploader.sent, isEmpty);
+      expect(again.statusOf(again.dockets.single), DocketStatus.waiting);
+    });
+
+    test('sent dockets drop off the list after a week', () async {
+      final docket = await scanOne();
+      rig.uploader.report(docket.id, UploadState.sent);
+      await settleAsync();
+      final (later, _) = await rig.reopen(clock: () => DateTime(2026, 12, 18));
+      addTearDown(later.dispose);
+      expect(later.dockets, isEmpty);
+    });
+
+    test('if the upload service cannot start, it is tried again on the next round', () async {
+      await scanOne();
+      final fresh = FakeUploader()..startFails = Exception('no');
+      fresh.outbox = rig.outbox;
+      final again = DocketController(outbox: rig.outbox, uploader: fresh, config: ready);
+      addTearDown(again.dispose);
+      await again.load();
+      expect(fresh.sent, isEmpty);
+      fresh.startFails = null;
+      await again.sendWaiting();
+      expect(fresh.starts, 2);
+      expect(fresh.sent, hasLength(1));
+    });
+
+    test('a damaged outbox does not stop the app', () async {
+      await rig.outboxFolder.create(recursive: true);
+      await File('${rig.outboxFolder.path}/junk.json').writeAsString('{');
+      final (again, _) = await rig.reopen();
+      addTearDown(again.dispose);
+      expect(again.dockets, isEmpty);
     });
   });
 }

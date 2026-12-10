@@ -37,10 +37,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   cunning_document_scanner: ^3.1.0
   pdf: ^3.13.1
-  flutter_email_sender: ^11.2.0
-  share_plus: ^13.3.1
   path_provider: ^2.1.6
   path: ^1.9.1
+  background_downloader: ^9.7.1
 
 dev_dependencies:
   flutter_test:
@@ -53,12 +52,6 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   image: ^4.13.1
-  flutter_email_sender_method_channel: ^2.0.1
-
-# For information on the generic Dart part of this file, see the
-# following page: https://dart.dev/tools/pub/pubspec
-
-# The following section is specific to Flutter packages.
 flutter:
 
   # The following line ensures that the Material Icons font is

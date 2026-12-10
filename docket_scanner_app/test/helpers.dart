@@ -1,12 +1,13 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
-import 'dart:ui' show Rect;
 
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
+import 'package:docket_scanner/src/config.dart';
 import 'package:docket_scanner/src/controller.dart';
-import 'package:docket_scanner/src/docket_store.dart';
-import 'package:docket_scanner/src/sender.dart';
-import 'package:docket_scanner/src/settings.dart';
+import 'package:docket_scanner/src/docket.dart';
+import 'package:docket_scanner/src/outbox.dart';
+import 'package:docket_scanner/src/uploader.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -25,7 +26,7 @@ Uint8List png(int width, int height) {
 }
 
 /// Stands in for the native scanner. Each scan answers with the next queued reply: a
-/// [ScanResult], null (cancelled) or an exception to throw.
+/// [ScanResult], null (cancelled), an exception to throw, or pages queued by [willScan].
 class FakeScanner implements CunningDocumentScannerPlatform {
   FakeScanner(this.scratch);
 
@@ -35,16 +36,18 @@ class FakeScanner implements CunningDocumentScannerPlatform {
   int cleaned = 0;
   int _made = 0;
 
-  /// Queues a scan that returns [count] fresh JPEG pages written to the scratch folder.
-  void willScan(int count, {int discarded = 0}) {
-    final paths = <String>[];
-    for (var i = 0; i < count; i++) {
-      final file = File(p.join(scratch.path, 'DOCUMENT_SCAN_${_made++}.jpg'));
-      file.writeAsBytesSync(jpeg(120, 160, shade: 50 + i * 20));
-      paths.add(file.path);
-    }
-    replies.add(ScanResult(images: paths, discardedPages: discarded));
-  }
+  /// Queues a scan that returns [count] fresh JPEG pages. Like the real scanner, the pages are
+  /// written to the scratch folder only when that scan runs, so cleaning the cache after one
+  /// scan cannot remove the pages of the next.
+  void willScan(int count, {int discarded = 0}) => replies.add(() {
+        final paths = <String>[];
+        for (var i = 0; i < count; i++) {
+          final file = File(p.join(scratch.path, 'DOCUMENT_SCAN_${_made++}.jpg'));
+          file.writeAsBytesSync(jpeg(120, 160, shade: 50 + i * 20));
+          paths.add(file.path);
+        }
+        return ScanResult(images: paths, discardedPages: discarded);
+      });
 
   @override
   Future<ScanResult?> scanDocuments({
@@ -62,6 +65,7 @@ class FakeScanner implements CunningDocumentScannerPlatform {
     });
     final reply = replies.isEmpty ? null : replies.removeAt(0);
     if (reply is Exception) throw reply;
+    if (reply is ScanResult Function()) return reply();
     return reply as ScanResult?;
   }
 
@@ -74,100 +78,113 @@ class FakeScanner implements CunningDocumentScannerPlatform {
   }
 }
 
-/// One email or share the app asked for, with the PDF as it was at that moment.
-class Sent {
-  Sent(this.kind, this.to, this.subject, this.body, this.attachmentPath, this.pdf);
+/// Settings like a real build's: an https address and a long token.
+final ready = UploadConfig(url: 'https://receiver.example/dockets', token: 't' * 64);
 
-  final String kind; // 'email' or 'share'
-  final String? to;
-  final String subject;
-  final String body;
-  final String attachmentPath;
-  final Uint8List pdf;
-}
+/// A build made without upload settings.
+const notSetUp = UploadConfig(url: '', token: '');
 
-/// Stands in for Apple Mail and the share sheet.
-class FakeSender implements DocketSender {
-  MailOutcome mail = MailOutcome.sent;
-  ShareOutcome shared = ShareOutcome.picked;
-  Exception? failure;
-  final List<Sent> sent = <Sent>[];
+/// Stands in for the phone's background upload service. Tests decide what it reports.
+class FakeUploader implements DocketUploader {
+  void Function(UploadUpdate update)? _onUpdate;
+  int starts = 0;
+
+  /// Every docket handed over, in order, with its PDF as it was on disk at that moment.
+  final List<(Docket, Uint8List)> sent = <(Docket, Uint8List)>[];
+
+  /// What [stateOf] answers, by docket id. Ids not here answer null (never handed over).
+  final Map<String, UploadState> states = <String, UploadState>{};
+
+  /// What [send] answers; an [Exception] is thrown instead.
+  Object accept = true;
+
+  /// Thrown by [start] when set.
+  Object? startFails;
+
+  /// Where the outbox keeps PDFs, to read what was handed over.
+  late Outbox outbox;
+
+  bool get started => _onUpdate != null;
 
   @override
-  Future<MailOutcome> email({
-    required String to,
-    required String subject,
-    required String body,
-    required String attachmentPath,
-  }) async {
-    sent.add(Sent('email', to, subject, body, attachmentPath, File(attachmentPath).readAsBytesSync()));
-    if (failure != null) throw failure!;
-    return mail;
+  Future<void> start(void Function(UploadUpdate update) onUpdate) async {
+    starts++;
+    if (startFails != null) throw startFails!;
+    _onUpdate = onUpdate;
   }
 
   @override
-  Future<ShareOutcome> share({
-    required String attachmentPath,
-    required String subject,
-    required String text,
-    Rect? origin,
-  }) async {
-    sent.add(Sent('share', null, subject, text, attachmentPath, File(attachmentPath).readAsBytesSync()));
-    return shared;
+  Future<UploadState?> stateOf(String id) async => states[id];
+
+  @override
+  Future<bool> send(Docket docket) async {
+    if (accept is Exception) throw accept;
+    sent.add((docket, await File(outbox.pdfPath(docket.id)).readAsBytes()));
+    if (accept == true) states[docket.id] = UploadState.sending;
+    return accept == true;
+  }
+
+  /// Reports a change, as the phone would.
+  void report(String id, UploadState state, {int? httpStatus}) {
+    states[id] = state;
+    _onUpdate!(UploadUpdate(id, state, httpStatus: httpStatus));
   }
 }
 
-/// A controller over temporary folders, with the fakes in place.
+/// A docket controller over temporary folders, with the scanner and uploader faked.
 class Rig {
-  Rig._(this.root, this.scanner, this.sender, this.controller);
+  Rig._(this.root, this.scanner, this.uploader, this.controller, this._clock);
 
-  static Future<Rig> create({AppSettings? settings, DateTime Function()? clock}) async {
+  static Future<Rig> create({UploadConfig? config, DateTime Function()? clock, bool load = true}) async {
     final root = await Directory.systemTemp.createTemp('docket_test_');
     final scratch = await Directory(p.join(root.path, 'scanner')).create();
     final scanner = FakeScanner(scratch);
     CunningDocumentScannerPlatform.instance = scanner;
-    final sender = FakeSender();
-    final settingsStore = SettingsStore(File(p.join(root.path, 'support', 'settings.json')));
-    if (settings != null) await settingsStore.save(settings);
-    final controller = DocketController(
-      store: DocketStore(Directory(p.join(root.path, 'support', 'docket'))),
-      settingsStore: settingsStore,
-      sender: sender,
-      outbox: Directory(p.join(root.path, 'tmp', 'outbox')),
-      clock: clock,
-    );
-    await controller.load();
-    return Rig._(root, scanner, sender, controller);
+    final uploader = FakeUploader();
+    final now = clock ?? () => DateTime(2026, 12, 10, 15, 30, 12);
+    final controller = _controller(root, uploader, config ?? ready, now, 1);
+    final rig = Rig._(root, scanner, uploader, controller, now);
+    if (load) await controller.load();
+    return rig;
+  }
+
+  static DocketController _controller(Directory root, FakeUploader uploader, UploadConfig config, DateTime Function() clock, int seed) {
+    final outbox = Outbox(Directory(p.join(root.path, 'support', 'outbox')));
+    uploader.outbox = outbox;
+    return DocketController(outbox: outbox, uploader: uploader, config: config, clock: clock, random: Random(seed));
   }
 
   final Directory root;
   final FakeScanner scanner;
-  final FakeSender sender;
+  final FakeUploader uploader;
   final DocketController controller;
+  final DateTime Function() _clock;
 
-  Directory get docketFolder => controller.store.folder;
-  Directory get outbox => controller.outbox;
+  Outbox get outbox => controller.outbox;
+  Directory get outboxFolder => outbox.folder;
 
-  /// A second controller over the same folders, as after the app is closed and reopened.
-  Future<DocketController> reopen() async {
-    final again = DocketController(
-      store: DocketStore(docketFolder),
-      settingsStore: controller.settingsStore,
-      sender: sender,
-      outbox: outbox,
-    );
+  /// The app closed and opened again: a new controller and uploader over the same folders.
+  Future<(DocketController, FakeUploader)> reopen({UploadConfig? config, DateTime Function()? clock}) async {
+    final uploader = FakeUploader()..states.addAll(this.uploader.states);
+    final again = _controller(root, uploader, config ?? ready, clock ?? _clock, 2);
     await again.load();
-    return again;
+    return (again, uploader);
   }
+
+  /// Files in the outbox folder.
+  List<String> files() => outboxFolder.existsSync()
+      ? (outboxFolder.listSync().map((e) => p.basename(e.path)).toList()..sort())
+      : <String>[];
 
   Future<void> dispose() async {
     controller.dispose();
-    if (await root.exists()) await root.delete(recursive: true);
+    await root.delete(recursive: true);
   }
 }
 
-const AppSettings withEmail = AppSettings(docketEmail: 'dockets@example.com', scannedBy: 'Sam');
+/// Lets queued async work (callbacks, file writes) finish.
+Future<void> settleAsync() => Future<void>.delayed(const Duration(milliseconds: 20));
 
-/// How many pages a PDF has.
 int pdfPageCount(Uint8List pdf) =>
     RegExp(r'/Type\s*/Page(?!s)').allMatches(String.fromCharCodes(pdf)).length;
+

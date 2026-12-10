@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Upload address and token for builds (flutter build --dart-define-from-file). Never commit it.
+docket_upload.json
