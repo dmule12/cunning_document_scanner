@@ -37,8 +37,9 @@ scanner.
 
 If the receiver turns a docket away with an answer that trying again would not change (a wrong token, 401 or
 403; a wrong address, 404; or an upload it cannot take, 400, 411, 413 or 415), the docket shows **Not
-accepted** once its retries have run out (up to about 25 minutes after it was scanned), and the screen asks
-for an updated copy of the app. The docket stays on the phone and is tried again each time the app starts, so it
+accepted** once its retries have run out, and the screen asks for an updated copy of the app. A 404 is not
+retried. For the others the retries take at least about 26 minutes, longer if the phone is locked or has no
+signal, and until then the docket shows **Waiting for signal**. The docket stays on the phone and is tried again each time the app starts, so it
 goes once a copy with working settings is installed. Uploads that an older copy of the app started with its
 old settings are sent again with the new copy's settings if the receiver turns them away.
 
@@ -116,8 +117,8 @@ The token is inside every copy of the app, so it should be good only for uploadi
 receiver should let it do). If a phone is lost, give the receiver a new token while keeping the old one
 working, rebuild with the new one and send out the new copy; once every phone has it, retire the old token.
 Phones on the old copy keep sending with the old token until then. If the old token has to stop at once,
-retire it straight away: phones still on the old copy then show **Not accepted** and keep their dockets
-until they install the new copy.
+retire it straight away: phones still on the old copy then keep their dockets, showing **Not accepted** once
+their retries run out, until they install the new copy.
 
 ## Each phone
 
