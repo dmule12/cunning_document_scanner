@@ -96,8 +96,10 @@ flutter test
 The tests replace the scanner, Mail and the share sheet with fakes, so they run without a phone.
 `test/sender_test.dart` goes further: it runs the email and share plugins' own code and fakes only what
 iOS and Android answer, including an iPhone with no Mail account. The GitHub
-Actions workflow `.github/workflows/docket_app.yml` runs them and also compiles the app for iPhone on a Mac
-runner, unsigned.
+Actions workflow `.github/workflows/docket_app.yml` runs them and also compiles the app for iPhone, unsigned,
+on both an Apple-silicon and an Intel Mac runner. When GitHub is short of Macs, a build job can be
+cancelled after waiting 15 minutes without starting ("not acquired by Runner"). That is not a build
+failure: re-run it from the Actions tab, or use **Run workflow** there.
 
 Code: `lib/src/controller.dart` (what the app does), `docket.dart` (email subject, body and file name),
 `docket_store.dart` (the docket kept on the phone), `pdf_maker.dart`, `sender.dart` (Mail and the share

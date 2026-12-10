@@ -30,7 +30,14 @@ jobs:
   ios-build:
     # Proves the app compiles for iPhone (Swift Package Manager, plugins, Info.plist). Unsigned: it
     # cannot be installed; signing happens on your Mac with your Apple developer account.
-    runs-on: macos-latest
+    # Runs on both kinds of GitHub Mac: when Apple-silicon Macs are short, the job can wait and be
+    # cancelled without ever starting, and either one passing shows the app builds.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
